@@ -31,12 +31,12 @@ class LPPLModel(_ShrinkingBandsMixin):
 
     # Best-fit parameters from differential evolution on full BTC history
     # (genesis = 2009-07-25)
-    _A   = -1.139207
-    _B   =                                         5.055828
-    _C   =                                         0.729416
-    _W   =                                         7.486114
-    _PHI =                                         1.450450
-    _D   =                                         0.597466
+    _A   = -1.136276
+    _B   =                                            5.051130
+    _C   =                                            0.728245
+    _W   =                                            7.471208
+    _PHI =                                            1.465810
+    _D   =                                            0.595278
 
     def __init__(self, price_years, price_prices, quantiles):
         mask = price_years >= T_MIN
@@ -121,15 +121,15 @@ class LPPL2Model(LPPLModel):
     dash_style = "dashdot"
 
     # All 9 params jointly fitted by tools/fit_lppl2.py
-    _A   = -1.122898
-    _B   =                                            5.025180
-    _C   =                                            0.698419
-    _W   =                                            7.342308
-    _PHI =                                            1.621429
-    _D   =                                            0.551562
-    _C2  =                                            0.170191
-    _W2  =                              20.962129
-    _PHI2 = -1.253204
+    _A   = -1.121844
+    _B   =                                               5.023404
+    _C   =                                               0.697474
+    _W   =                                               7.337096
+    _PHI =                                               1.627168
+    _D   =                                               0.549819
+    _C2  =                                               0.170771
+    _W2  =                                20.968303
+    _PHI2 = -1.263569
 
     def _lppl_log10(self, t):
         """Evaluate two-frequency LPPL median in log10 space.
@@ -198,18 +198,18 @@ class LPPL3Model(LPPL2Model):
     dash_style = "dashdot"
 
     # All 12 params jointly fitted by tools/fit_lppl3.py
-    _A   = -1.094077
-    _B   =                                      4.965320
-    _C   =                                      0.602913
-    _W   =                                      7.121392
-    _PHI =                                      1.892422
-    _D   =                                      0.351562
-    _C2  =                                      0.178544
-    _W2  =                          20.815027
-    _PHI2 = -1.010791
-    _C3  =                                      0.172354
-    _W3  =                          10.086272
-    _PHI3 = -2.165540
+    _A   = -1.146664
+    _B   =                                         5.057653
+    _C   =                                         0.687295
+    _W   =                                         7.443495
+    _PHI =                                         1.546845
+    _D   =                                         0.528658
+    _C2  =                                         0.132698
+    _W2  =                            12.754081
+    _PHI2 = -1.610766
+    _C3  =                                         0.188074
+    _W3  =                            20.867813
+    _PHI3 = -1.057596
 
     def _lppl_log10(self, t):
         """Evaluate three-frequency LPPL median in log10 space."""
@@ -277,12 +277,12 @@ class LPPLModelW(LPPLModel):
     name = "LPPL (weighted)"
     short_name = "lppl_w"
     legend_name = "LPPL\u1d65\u1d65"
-    _A   = -1.086403
-    _B   =                        4.986160
-    _C   =                        0.552357
-    _W   =                        7.413700
-    _PHI =                        1.534958
-    _D   =                        0.356070
+    _A   = -1.085993
+    _B   =                           4.985194
+    _C   =                           0.552199
+    _W   =                           7.411318
+    _PHI =                           1.536859
+    _D   =                           0.355392
 
 
 class LPPL2ModelW(LPPL2Model):
@@ -290,15 +290,15 @@ class LPPL2ModelW(LPPL2Model):
     name = "LPPL\u2082 (weighted)"
     short_name = "lp2_w"
     legend_name = "LPPL\u2082\u1d65\u1d65"
-    _A   = -1.096822
-    _B   =                        4.969532
-    _C   =                        0.508372
-    _W   =                      6.913684
-    _PHI =                        2.132176
-    _D   =                        0.290402
-    _C2  =                        0.179127
-    _W2  =                        9.370070
-    _PHI2 =                -0.988575
+    _A   = -1.123011
+    _B   =                           5.045915
+    _C   =                           0.239075
+    _W   =                        17.130818
+    _PHI =                           1.273516
+    _D   =                           0.580156
+    _C2  =                           0.336716
+    _W2  =                           7.522485
+    _PHI2 =                   1.402534
 
 
 class LPPL3ModelW(LPPL3Model):
@@ -306,18 +306,18 @@ class LPPL3ModelW(LPPL3Model):
     name = "LPPL\u2083 (weighted)"
     short_name = "lp3_w"
     legend_name = "LPPL\u2083\u1d65\u1d65"
-    _A   = -1.097303
-    _B   =                        4.964173
-    _C   =                        0.526318
-    _W   =                      6.960832
-    _PHI =                        2.092910
-    _D   =                        0.282369
-    _C2  =                        0.173180
-    _W2  =                    9.583362
-    _PHI2 =          -1.301282
-    _C3  =                        0.139912
-    _W3  =                     20.771829
-    _PHI3 =        -0.919409
+    _A   = -1.123989
+    _B   =                           4.991309
+    _C   =                           0.207388
+    _W   =                         9.113111
+    _PHI =                        -0.435457
+    _D   =                           0.050000
+    _C2  =                           0.337948
+    _W2  =                       6.790346
+    _PHI2 =             2.299359
+    _C3  =                           0.136252
+    _W3  =                       20.685919
+    _PHI3 =        -0.739015
 
 
 class LPPL4Model(LPPL3Model):
@@ -338,21 +338,21 @@ class LPPL4Model(LPPL3Model):
     dash_style = "dashdot"
 
     # All 15 params jointly fitted by tools/fit_lppl4.py (unweighted)
-    _A   = -1.120633
-    _B   =                                      4.995193
-    _C   =                                      0.261886
-    _W   =                                   8.688550
-    _PHI =                             0.121112
-    _D   =                                      0.050000
-    _C2  =                                      0.133043
-    _W2  =                               13.275994
-    _PHI2 =       -2.292643
-    _C3  =                                      0.271985
-    _W3  =                               6.642128
-    _PHI3 =             2.413301
-    _C4  =                                      0.173250
-    _W4  =                            20.930098
-    _PHI4 =       -1.148817
+    _A   = -1.117462
+    _B   =                                         4.988818
+    _C   =                                         0.142860
+    _W   =                                     13.299904
+    _PHI =                             -2.324637
+    _D   =                                         0.050000
+    _C2  =                                         0.174072
+    _W2  =                                 20.921546
+    _PHI2 =       -1.136951
+    _C3  =                                         0.288271
+    _W3  =                                  6.715497
+    _PHI3 =                2.329525
+    _C4  =                                         0.231521
+    _W4  =                               8.814315
+    _PHI4 =       -0.045611
 
     def _lppl_log10(self, t):
         """Evaluate four-frequency LPPL median in log10 space."""
@@ -424,21 +424,21 @@ class LPPL4ModelW(LPPL4Model):
     name = "LPPL\u2084 (weighted)"
     short_name = "lp4_w"
     legend_name = "LPPL\u2084\u1d65\u1d65"
-    _A   = -1.108659
-    _B   =                        4.988295
-    _C   =                        0.591147
-    _W   =                     6.903473
-    _PHI =                  2.175979
-    _D   =                        0.407140
-    _C2  =                        0.179365
-    _W2  =                     9.423703
-    _PHI2 =          -1.256864
-    _C3  =                        0.141472
-    _W3  =                 13.374139
-    _PHI3 = -2.344416
-    _C4  =                        0.148669
-    _W4  =                     20.857450
-    _PHI4 =           -1.026293
+    _A   = -1.121371
+    _B   =                           5.003221
+    _C   =                           0.272238
+    _W   =                        8.344212
+    _PHI =                     0.625412
+    _D   =                           0.050000
+    _C2  =                           0.141396
+    _W2  =                       13.597888
+    _PHI2 =          -2.848076
+    _C3  =                           0.255739
+    _W3  =                    6.458710
+    _PHI3 =    2.550549
+    _C4  =                           0.136784
+    _W4  =                       20.885857
+    _PHI4 =           -1.036373
 
 
 class LPPL4ModelN13(LPPL4Model):
@@ -449,21 +449,21 @@ class LPPL4ModelN13(LPPL4Model):
     name = "LPPL\u2084 (no \u03c9\u224813)"
     short_name = "lp4_n13"
     legend_name = "LPPL\u2084-n13"
-    _A   = -1.102229
-    _B   =                        4.976365
-    _C   =                        0.580015
-    _W   =                       7.090949
-    _PHI =               1.935712
-    _D   =                        0.335258
-    _C2  =                        0.169603
-    _W2  =                 20.719712
-    _PHI2 =    -0.852933
-    _C3  =                        0.094945
-    _W3  =                  31.026247
-    _PHI3 =    -2.558699
-    _C4  =                        0.172141
-    _W4  =                    9.965711
-    _PHI4 =        -1.970703
+    _A   = -1.117462
+    _B   =                           4.988818
+    _C   =                           0.142860
+    _W   =                         13.299904
+    _PHI =               -2.324636
+    _D   =                           0.050000
+    _C2  =                           0.288271
+    _W2  =                    6.715497
+    _PHI2 =       2.329526
+    _C3  =                           0.231521
+    _W3  =                     8.814315
+    _PHI3 =    -0.045612
+    _C4  =                           0.174072
+    _W4  =                      20.921546
+    _PHI4 =        -1.136951
 
 
 class LPPL4ModelWN13(LPPL4ModelN13):
@@ -475,21 +475,21 @@ class LPPL4ModelWN13(LPPL4ModelN13):
     name = "LPPL\u2084 (weighted, no \u03c9\u224813)"
     short_name = "lp4_w_n13"
     legend_name = "LPPL\u2084\u1d65\u1d65-n13"
-    _A   = -1.081793
-    _B   =                        4.944753
-    _C   =                        0.363987
-    _W   =                     16.454083
-    _PHI =                  1.792206
-    _D   =                        1.200000
-    _C2  =                        0.215421
-    _W2  =                      8.821942
-    _PHI2 =              0.069836
-    _C3  =                        0.135170
-    _W3  =                   21.133415
-    _PHI3 =                -1.655171
-    _C4  =                        0.310798
-    _W4  =                  6.820453
-    _PHI4 =    2.129444
+    _A   = -1.081560
+    _B   =                           4.944162
+    _C   =                           0.364036
+    _W   =                       16.452449
+    _PHI =                     1.792661
+    _D   =                           1.200000
+    _C2  =                           0.135409
+    _W2  =                        21.134827
+    _PHI2 =              -1.656288
+    _C3  =                           0.214589
+    _W3  =                      8.828803
+    _PHI3 =                   0.062733
+    _C4  =                           0.311756
+    _W4  =                     6.824492
+    _PHI4 =       2.125586
 
 
 class LinPPLModel(LPPLModel):
@@ -510,12 +510,12 @@ class LinPPLModel(LPPLModel):
     dash_style = "dash"
 
     # Fitted parameters (W_cal in radians/year; T_years = 2π/W_cal)
-    _A   = -1.214536  
-    _B   =                                      5.112571  
-    _C   =                                      0.281546  
-    _W   =                                      1.766733  # ≈ 2π/4 (4-year halving cycle, will refit)
-    _PHI =  -2.290964  
-    _D   =                                      0.010000  
+    _A   = -1.214322  
+    _B   =                                         5.112236  
+    _C   =                                         0.281688  
+    _W   =                                         1.766646  # ≈ 2π/4 (4-year halving cycle, will refit)
+    _PHI =  -2.290314  
+    _D   =                                         0.010000  
 
     def _lppl_log10(self, t):
         """Evaluate LinPPL median in log10 space — oscillation in calendar t, not ln(t)."""

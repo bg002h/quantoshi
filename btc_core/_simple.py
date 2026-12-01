@@ -122,9 +122,9 @@ class OffsetPowerLawModel(_ShrinkingBandsMixin):
     quantized = True
 
     # Fitted parameters (overwritten by fit_plo.py --update)
-    _A =                   -1.058865  
-    _m =                            4.971863  
-    _c =             -0.069353  
+    _A =                   -1.041936  
+    _m =                               4.955457  
+    _c =             -0.079315  
 
     def __init__(self, price_years, price_prices, quantiles):
         mask = price_years >= T_MIN
@@ -176,9 +176,9 @@ class StretchedExponentialModel(_ShrinkingBandsMixin):
     quantized = True
 
     # Fitted parameters (overwritten by fit_sexp.py --update)
-    _A    =             -6.171955  
-    _B    =                           5.622820  
-    _beta =                            0.250000  
+    _A    =             -6.155035  
+    _B    =                              5.611416  
+    _beta =                               0.250000  
 
     def __init__(self, price_years, price_prices, quantiles):
         mask = price_years >= T_MIN
@@ -269,9 +269,9 @@ class GompertzModel(_ShrinkingBandsMixin):
     quantized = True
 
     # Fitted parameters (will be overwritten by fit_gompertz.py --update)
-    _K  =             4.905752
-    _r  =             0.299956
-    _t0 =             4.389284
+    _K  =             4.906418
+    _r  =             0.299860
+    _t0 =             4.389854
 
     def __init__(self, price_years, price_prices, quantiles):
         mask = price_years >= T_MIN
@@ -324,9 +324,9 @@ class LogisticSCurveModel(_ShrinkingBandsMixin):
     quantized = True
 
     # Fitted parameters (overwritten by fit_logistic.py --update)
-    _K  =                4.769583  
-    _r  =                0.430423  
-    _t0 =                5.696089  
+    _K  =                4.771707  
+    _r  =                0.429980  
+    _t0 =                5.699232  
 
     def __init__(self, price_years, price_prices, quantiles,
                  K=None, r=None, t0=None, *, sigma_override=None):
@@ -405,9 +405,9 @@ class SaturatingPowerLawModel(_ShrinkingBandsMixin):
     quantized = True
 
     # Fitted parameters (overwritten by tools/fit_spl.py --update)
-    _log10_L = 5.695705
-    _t0      = 22.215430
-    _beta    = 5.113666
+    _log10_L = 5.639399
+    _t0      = 21.622179
+    _beta    = 5.118345
 
     def __init__(self, price_years, price_prices, quantiles,
                  log10_L=None, t0=None, beta=None, *, sigma_override=None):
@@ -479,10 +479,10 @@ class BrokenPowerLawModel(_ShrinkingBandsMixin):
     quantized = True
 
     # Fitted parameters (will be overwritten by fit_bpl.py --update)
-    _a1      = -1.202234  
-    _b1      =                   5.131091  
-    _t_break =                 12.000000  
-    _b2      =                   4.279222  
+    _a1      = -1.203386  
+    _b1      =                      5.133282  
+    _t_break =                   12.000000  
+    _b2      =                      4.220460  
 
     def __init__(self, price_years, price_prices, quantiles):
         mask = price_years >= T_MIN

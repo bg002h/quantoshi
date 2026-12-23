@@ -19,9 +19,15 @@ from dash.exceptions import PreventUpdate
 import _app_ctx
 from colors import (
     DIM_TEXT, MODEL_TRACE_COLORS, TRACE_WIDTH, FALLBACK_MODEL_GRAY,
-    UI_FONT_SM,
+    UI_FONT_SM, TODAY_LINE_COLOR, HALVING_LINE_COLOR, HALVING_PAST_OPACITY,
+    HALVING_FUTURE_OPACITY, TRACE_WIDTH_HALVING, CHART_FONT_LEGEND,
 )
 from engines import custom_fit as cf
+from callbacks.coerce import _ci_or, _cf_or
+from tab_defaults import BUBBLE
+from figures.common import (
+    _HALVING_EPOCHS, _LOG_MINOR, _today_line_shapes, apply_zoom_lock,
+)
 from layout.common import _bands_to_qs
 from _custom_time_presets import CAL_PRESET_BY_KEY, BLK_PRESET_BY_KEY
 
@@ -248,13 +254,57 @@ def _resolve_t0(scale, cal_preset, cal_custom, blk_preset, blk_custom):
     return BLK_PRESET_BY_KEY[blk_preset][0], None
 
 
+_HALVING_INTERVAL = 210_000
+
+
+def _halving_marks(scale: str, t0_label: str):
+    """[(x, year, estimated)] for every halving on this axis. Calendar:
+    known dates, then 4-yearly estimates (figures.common._HALVING_EPOCHS).
+    Block: exact heights 210,000·k — estimated only in that the date (and so
+    the year label) of a not-yet-mined halving is projected at 144/day."""
+    if scale == "calendar":
+        t0_ts = pd.Timestamp(t0_label)
+        return [((dt - t0_ts).days / 365.25, dt.year, est)
+                for dt, est in _HALVING_EPOCHS]
+    t0_blk = int(t0_label)
+    last = float(cf._BLOCKS[-1]) if cf._BLOCKS is not None else 0.0
+    out = []
+    for k in range(1, 34):                      # subsidy ends at k = 33
+        h = _HALVING_INTERVAL * k
+        dt = cf.block_height_to_date(h)
+        yr = dt.year if dt is not None else None
+        if k <= 4:                              # mined: use the real date
+            yr = _HALVING_EPOCHS[k - 1][0].year
+        if yr is None:
+            continue
+        out.append((float(h - t0_blk), yr, h > last))
+    return out
+
+
+def _x_for_year(scale: str, t0_label: str, year: float):
+    """Axis x for 1 Jan of `year` (block axis: via the block map; before it
+    starts, genesis height 0)."""
+    if scale == "calendar":
+        t0_ts = pd.Timestamp(t0_label)
+        return float(year) - (t0_ts.year + (t0_ts.dayofyear - 1) / 365.25)
+    h = cf.date_to_block_height(f"{int(year)}-01-01")
+    return (0.0 if h is None else h) - int(t0_label)
+
+
 def _build_figure(results: dict, scale: str, t0_label: str,
                    xscale: str = "log", yscale: str = "log",
                    xrange=None, yrange=None, auto_y=True,
-                   show_legend: bool = True) -> go.Figure:
+                   show_legend: bool = True, show_data: bool = True,
+                   pt_size: int = 3, pt_alpha: float = 0.5,
+                   show_today: bool = False, show_halvings: bool = False,
+                   minor_grid: bool = False,
+                   chart_zoom=None) -> go.Figure:
     """Build the Custom Time Axis figure. Uses the numeric `t` (years since
     t₀ or block offset) as the x-axis so log scaling works correctly.
-    Honors the Tab 1 Axes & Range panel + Display "Show legend" checkbox.
+    Honors the Tab 1 Axes & Range panel (on both axes — the block axis maps
+    the year range through the block map) and the Display settings that
+    apply to a fit-only chart: legend, data points (size/alpha), today line,
+    halving lines, minor grid, chart zoom (None = leave Plotly's default).
     """
     fig = go.Figure()
     if cf._DATES is None or cf._PRICES is None:
@@ -302,13 +352,14 @@ def _build_figure(results: dict, scale: str, t0_label: str,
     scatter_label = f"Price (n={len(p_scatter):,})"
     if hidden_n:
         scatter_label += f" [−{hidden_n:,} before t\u2080]"
-    fig.add_trace(go.Scatter(
-        x=x_scatter, y=p_scatter, mode="markers",
-        marker=dict(size=3, color=DIM_TEXT, opacity=0.5),
-        name=scatter_label,
-        customdata=[[d] for d in d_scatter],
-        hovertemplate=_hover_scatter,
-    ))
+    if show_data:
+        fig.add_trace(go.Scatter(
+            x=x_scatter, y=p_scatter, mode="markers",
+            marker=dict(size=pt_size, color=DIM_TEXT, opacity=pt_alpha),
+            name=scatter_label,
+            customdata=[[d] for d in d_scatter],
+            hovertemplate=_hover_scatter,
+        ))
 
     # Determine the t range the fit lines should cover. We want the lines
     # to extrapolate BACKWARD to cover whatever bub-xrange[0] points at
@@ -334,7 +385,14 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         # fit line simply get clipped off-canvas in log-x mode.
         if xrange_lo < t_min_data:
             t_min_ext = xrange_lo
-    # Block mode: bub-xrange is in years and doesn't apply.
+    elif scale == "block" and xrange is not None and len(xrange) == 2:
+        # Year range → block offsets through the block map.
+        xrange_lo = _x_for_year(scale, t0_label, xrange[0])
+        xrange_hi = _x_for_year(scale, t0_label, xrange[1])
+        if xrange_hi > t_max_ext:
+            t_max_ext = xrange_hi
+        if xrange_lo < t_min_data:
+            t_min_ext = xrange_lo
 
     colors = {
         "PL":       MODEL_TRACE_COLORS.get("pl", FALLBACK_MODEL_GRAY),
@@ -415,8 +473,33 @@ def _build_figure(results: dict, scale: str, t0_label: str,
             yaxis_cfg["range"] = [10 ** yrange[0], 10 ** yrange[1]]
 
     xaxis_title = ("Year" if scale == "calendar"
-                    else f"Blocks since t\u2080 = {t0_label}")
+                    else f"Block time (t\u2080 = block {int(t0_label):,})")
     xaxis_cfg = dict(title=xaxis_title)
+
+    # Block axis: x stays block offsets from t₀, but the ticks mark the
+    # block height of each 1 January (cf.year_block_heights — exact within
+    # the block map, 144/day beyond it), so humans read calendar years.
+    # Hover keeps the block number.
+    if scale == "block":
+        t0_blk = int(t0_label)
+        if xrange is not None and len(xrange) == 2:
+            yr_lo, yr_hi = int(xrange[0]), int(xrange[1])
+        else:
+            yr_lo = int(cf._DATES[0].year)
+            yr_hi = int(cf._DATES[-1].year) + 1 + int(
+                max(float(t_max_ext) + t0_blk - float(cf._BLOCKS[-1]), 0.0)
+                / (144 * 365.25))
+        span = max(yr_hi - yr_lo, 1)
+        step = 1 if span <= 10 else (2 if span <= 20 else
+                                      (5 if span <= 60 else 10))
+        first = ((yr_lo + step - 1) // step) * step
+        ticks = [(y, h - t0_blk) for y, h in
+                 cf.year_block_heights(range(first, yr_hi + 1, step))
+                 if h - t0_blk <= float(t_max_ext)
+                 and (xscale != "log" or h - t0_blk > 0)]
+        if ticks:
+            xaxis_cfg["tickvals"] = [v for _, v in ticks]
+            xaxis_cfg["ticktext"] = [str(y) for y, _ in ticks]
 
     # Calendar-year tick labels: the underlying x values are numeric
     # years-since-t₀ so log-log works, but we relabel the ticks to show
@@ -454,12 +537,11 @@ def _build_figure(results: dict, scale: str, t0_label: str,
     # Log mode: if x_lo ≤ 0 (e.g. t₀ is after the slider's lower year),
     # clamp to the smallest visible data point so the axis still covers
     # the user's intended range instead of decaying into an empty decade.
-    xaxis_cfg["type"] = xscale if scale == "calendar" else "linear"
-    if scale == "calendar" and xrange is not None and len(xrange) == 2:
-        t0_ts = pd.Timestamp(t0_label)
-        t0_decimal_year = t0_ts.year + (t0_ts.dayofyear - 1) / 365.25
-        x_lo = float(xrange[0]) - t0_decimal_year
-        x_hi = float(xrange[1]) - t0_decimal_year
+    xaxis_cfg["type"] = xscale
+    x_vis = None   # visible [lo, hi] in x units when pinned by bub-xrange
+    if xrange is not None and len(xrange) == 2:
+        x_lo = _x_for_year(scale, t0_label, xrange[0])
+        x_hi = _x_for_year(scale, t0_label, xrange[1])
         if x_hi > 0 and x_hi > x_lo:
             if xscale == "log":
                 # Respect x_lo when positive (user may be panning BACKWARD
@@ -476,8 +558,49 @@ def _build_figure(results: dict, scale: str, t0_label: str,
                 if effective_lo < x_hi:
                     xaxis_cfg["range"] = [
                         math.log10(effective_lo), math.log10(x_hi)]
+                    x_vis = (effective_lo, x_hi)
             else:
                 xaxis_cfg["range"] = [x_lo, x_hi]
+                x_vis = (x_lo, x_hi)
+    if x_vis is None:   # autorange: data extent + fit-line extension
+        x_vis = (float(x_scatter.min()) if len(x_scatter) else 0.0,
+                 float(t_max_ext))
+    xlog = xscale == "log"
+
+    # Today line + halving lines (Display toggles). y spans the plot in
+    # paper space so it works on log and linear y; labels are data-x on
+    # the axis (log10 on a log axis) and paper-y at the top.
+    shapes, annots = [], []
+    if show_today:
+        today = pd.Timestamp.today().normalize()
+        if scale == "calendar":
+            x_today = (today - pd.Timestamp(t0_label)).days / 365.25
+        else:
+            h = cf.date_to_block_height(today)
+            x_today = None if h is None else h - int(t0_label)
+        if (x_today is not None and x_vis[0] <= x_today <= x_vis[1]
+                and (not xlog or x_today > 0)):
+            shapes.extend(_today_line_shapes(
+                x_today, 0, 1, TODAY_LINE_COLOR, glow=True, yref="paper"))
+    if show_halvings:
+        for x_h, yr, est in _halving_marks(scale, t0_label):
+            if not (x_vis[0] <= x_h <= x_vis[1]) or (xlog and x_h <= 0):
+                continue
+            shapes.append(dict(
+                type="line", x0=x_h, x1=x_h, y0=0, y1=1, yref="paper",
+                line=dict(color=HALVING_LINE_COLOR, width=TRACE_WIDTH_HALVING,
+                          dash="dash" if est else "solid"),
+                opacity=HALVING_FUTURE_OPACITY if est else HALVING_PAST_OPACITY,
+            ))
+            annots.append(dict(
+                x=math.log10(x_h) if xlog else x_h, xref="x",
+                y=0.985, yref="paper", text=str(yr), showarrow=False,
+                yanchor="top", xanchor="center",
+                font=dict(size=CHART_FONT_LEGEND, color=HALVING_LINE_COLOR),
+            ))
+    if minor_grid:
+        yaxis_cfg["minor"] = (dict(_LOG_MINOR) if yscale == "log"
+                              else dict(showgrid=True))
 
     fig.update_layout(
         yaxis=yaxis_cfg,
@@ -486,7 +609,11 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         template="plotly_white",
         margin=dict(l=60, r=30, t=60, b=60),
         showlegend=show_legend,
+        shapes=shapes,
+        annotations=annots,
     )
+    if chart_zoom is not None:
+        apply_zoom_lock(fig, bool(chart_zoom))
     return fig
 
 
@@ -512,9 +639,12 @@ def _build_figure(results: dict, scale: str, t0_label: str,
     Input("bub-xrange", "value"),
     Input("bub-yrange", "value"),
     Input("bub-auto-y", "value"),
-    # Tab 1 Display — read "show_legend" so the custom figure honors the
-    # same checkbox as the standard bubble chart.
+    # Tab 1 Display — legend / data / today / halvings / minor grid / zoom,
+    # plus point size + alpha, so the custom figure honors the same
+    # controls as the standard bubble chart.
     Input("bub-toggles", "value"),
+    Input("bub-ptsize", "value"),
+    Input("bub-ptalpha", "value"),
     # Tab 1 Projection Quantiles — QR fit uses the user's selection.
     Input("bub-qs", "value"),
     Input("bub-qs-mode", "value"),
@@ -526,7 +656,7 @@ def _build_figure(results: dict, scale: str, t0_label: str,
 def custom_time_callback(active, scale, cal_preset, cal_custom,
                           blk_preset, blk_custom, weighting, models,
                           bub_xscale, bub_yscale, bub_xrange, bub_yrange,
-                          bub_auto_y, bub_toggles,
+                          bub_auto_y, bub_toggles, bub_ptsize, bub_ptalpha,
                           bub_qs, bub_qs_mode, bub_qs_adv, tick,
                           snapshot_pending=False):
     """Route Custom Time Axis state changes to the bubble figure.
@@ -612,7 +742,8 @@ def custom_time_callback(active, scale, cal_preset, cal_custom,
 
         # 6. Build figure + status (honor Tab 1 Axes & Range panel)
         auto_y = bool(bub_auto_y and "yes" in bub_auto_y)
-        show_legend = bool(bub_toggles and "show_legend" in bub_toggles)
+        toggles = bub_toggles or []
+        show_legend = "show_legend" in toggles
         fig = _build_figure(
             results, scale, str(t0),
             xscale=bub_xscale or "log",
@@ -621,6 +752,13 @@ def custom_time_callback(active, scale, cal_preset, cal_custom,
             yrange=bub_yrange,
             auto_y=auto_y,
             show_legend=show_legend,
+            show_data="show_data" in toggles,
+            pt_size=max(2, _ci_or(bub_ptsize, BUBBLE["pt_size"], 1, 20)),
+            pt_alpha=_cf_or(bub_ptalpha, BUBBLE["pt_alpha"], 0.1, 1.0),
+            show_today="show_today" in toggles,
+            show_halvings="show_halvings" in toggles,
+            minor_grid="minor_grid" in toggles,
+            chart_zoom="chart_zoom" in toggles,
         )
         sample_counts = [r.n_samples for r in results.values() if r is not None]
         total_n = max(sample_counts, default=0)

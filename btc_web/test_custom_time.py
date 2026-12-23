@@ -489,3 +489,134 @@ def test_hybppl_extends_forward_and_reaches_figure():
     assert tr["HybPPL"].line.color == tr["HybPPL 0\u00b71u"].line.color
     assert tr["HybPPL 0\u00b71u"].line.dash == "dash"
     assert tr["HybPPL"].line.dash in (None, "solid")
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Block axis: calendar-year tick markers
+# ──────────────────────────────────────────────────────────────────────────
+
+def test_year_block_heights_exact_in_data_and_144_per_day_after():
+    d, b = cf._DATES, cf._BLOCKS
+    yr = 2020
+    i = int(np.flatnonzero(d == pd.Timestamp(f"{yr}-01-01"))[0])
+    out = dict(cf.year_block_heights([yr, d[-1].year + 2]))
+    assert out[yr] == pytest.approx(float(b[i]))
+    future = pd.Timestamp(f"{d[-1].year + 2}-01-01")
+    assert out[d[-1].year + 2] == pytest.approx(
+        float(b[-1]) + 144 * (future - d[-1]).days)
+
+
+def test_year_block_heights_skips_years_before_block_map():
+    first = cf._DATES[0]
+    yrs = [first.year - 1, first.year + 1]
+    assert [y for y, _ in cf.year_block_heights(yrs)] == [first.year + 1]
+
+
+def test_block_axis_shows_year_markers_and_block_time_title():
+    from app import app  # noqa: F401
+    from callbacks import custom_time as ct
+    fi = cf.build_fit_input("block", 0, "none")
+    r = cf.fit_pl(fi)
+    fig = ct._build_figure({"pl": r}, "block", "100000", show_legend=True)
+    xa = fig.layout.xaxis
+    assert xa.title.text.startswith("Block time")
+    labels = list(xa.ticktext)
+    assert all(lbl.isdigit() and len(lbl) == 4 for lbl in labels)
+    assert "2020" in labels  # every tick step (1/2/5/10) divides 2020
+    # tick positions are block offsets from t0 = 100000, increasing
+    vals = list(xa.tickvals)
+    assert vals == sorted(vals)
+    heights = dict(cf.year_block_heights([int(lbl) for lbl in labels]))
+    assert vals[0] == pytest.approx(heights[int(labels[0])] - 100000)
+    # no ticks past the fit lines' right end
+    assert vals[-1] <= max(fig.data[-1].x)
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Inherited Tab-1 display settings
+# ──────────────────────────────────────────────────────────────────────────
+
+def _ct():
+    from app import app  # noqa: F401
+    from callbacks import custom_time as ct
+    return ct
+
+
+def _pl_result(scale, t0):
+    return {"pl": cf.fit_pl(cf.build_fit_input(scale, t0, "none"))}
+
+
+def test_display_show_data_and_point_style():
+    ct = _ct()
+    r = _pl_result("calendar", "2009-07-25")
+    fig = ct._build_figure(r, "calendar", "2009-07-25", show_data=False)
+    assert not any(tr.name and tr.name.startswith("Price") for tr in fig.data)
+    fig = ct._build_figure(r, "calendar", "2009-07-25", pt_size=7, pt_alpha=0.8)
+    sc = [tr for tr in fig.data if tr.name.startswith("Price")][0]
+    assert sc.marker.size == 7 and sc.marker.opacity == 0.8
+
+
+def test_display_today_line_calendar_and_block():
+    ct = _ct()
+    today = pd.Timestamp.today().normalize()
+    fig = ct._build_figure(_pl_result("calendar", "2009-07-25"), "calendar",
+                           "2009-07-25", show_today=True)
+    xs = {round(s.x0, 3) for s in fig.layout.shapes}
+    assert round((today - pd.Timestamp("2009-07-25")).days / 365.25, 3) in xs
+    fig = ct._build_figure(_pl_result("block", 0), "block", "0",
+                           show_today=True)
+    xs = [s.x0 for s in fig.layout.shapes]
+    assert any(abs(x - cf.date_to_block_height(today)) < 1 for x in xs)
+
+
+def test_display_halvings_block_axis_exact_heights():
+    ct = _ct()
+    fig = ct._build_figure(_pl_result("block", 0), "block", "100000",
+                           show_halvings=True, xrange=[2011, 2040])
+    lines = [s for s in fig.layout.shapes if s.line.dash in ("solid", "dash")]
+    xs = sorted(s.x0 for s in lines)
+    assert xs[:4] == [210000 * k - 100000 for k in (1, 2, 3, 4)]
+    last_blk = float(cf._BLOCKS[-1])
+    for s in lines:
+        assert (s.line.dash == "dash") == (s.x0 + 100000 > last_blk)
+    labels = [a.text for a in fig.layout.annotations]
+    assert labels[:4] == ["2012", "2016", "2020", "2024"]
+
+
+def test_display_halvings_calendar_axis():
+    ct = _ct()
+    fig = ct._build_figure(_pl_result("calendar", "2011-01-01"), "calendar",
+                           "2011-01-01", show_halvings=True,
+                           xrange=[2011, 2030])
+    xs = sorted(round(s.x0, 4) for s in fig.layout.shapes)
+    t0 = pd.Timestamp("2011-01-01")
+    assert round((pd.Timestamp("2016-07-09") - t0).days / 365.25, 4) in xs
+    # log-x annotation x is log10(t)
+    a = [a for a in fig.layout.annotations if a.text == "2016"][0]
+    assert a.x == pytest.approx(np.log10((pd.Timestamp("2016-07-09") - t0).days / 365.25))
+
+
+def test_display_block_axis_honours_year_range_and_xscale():
+    ct = _ct()
+    r = _pl_result("block", 0)
+    fig = ct._build_figure(r, "block", "0", xscale="linear", xrange=[2015, 2035])
+    lo = cf.date_to_block_height("2015-01-01")
+    hi = cf.date_to_block_height("2035-01-01")
+    assert list(fig.layout.xaxis.range) == pytest.approx([lo, hi])
+    assert fig.layout.xaxis.type == "linear"
+    pl = [tr for tr in fig.data if tr.name.startswith("PL")][0]
+    assert max(pl.x) >= hi * 0.999
+    fig = ct._build_figure(r, "block", "0", xscale="log", xrange=[2015, 2035])
+    assert fig.layout.xaxis.type == "log"
+    assert list(fig.layout.xaxis.range) == pytest.approx(
+        [np.log10(lo), np.log10(hi)])
+
+
+def test_display_minor_grid_and_zoom_lock():
+    ct = _ct()
+    r = _pl_result("calendar", "2009-07-25")
+    fig = ct._build_figure(r, "calendar", "2009-07-25", minor_grid=True)
+    assert fig.layout.yaxis.minor.showgrid is True
+    off = ct._build_figure(r, "calendar", "2009-07-25", chart_zoom=False)
+    on = ct._build_figure(r, "calendar", "2009-07-25", chart_zoom=True)
+    assert off.layout.dragmode != on.layout.dragmode

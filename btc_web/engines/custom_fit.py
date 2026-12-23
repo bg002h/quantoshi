@@ -136,6 +136,46 @@ except Exception as _exc:  # noqa: BLE001
     _LOG.error("custom_fit eager load failed: %s", _exc)
 
 
+def date_to_block_height(ts) -> Optional[float]:
+    """Block height at a date: interpolated between daily closes inside the
+    block map (exact on the day), extrapolated at the nominal 144 blocks/day
+    after its last day, None before it starts (not guessed)."""
+    if _DATES is None or _BLOCKS is None:
+        return None
+    dd = float((pd.Timestamp(ts) - _DATES[0]).days)
+    if dd < 0:
+        return None
+    last = float((_DATES[-1] - _DATES[0]).days)
+    if dd <= last:
+        days = (_DATES - _DATES[0]).days.values.astype(np.float64)
+        return float(np.interp(dd, days, _BLOCKS.astype(np.float64)))
+    return float(_BLOCKS[-1]) + 144.0 * (dd - last)
+
+
+def block_height_to_date(h: float) -> Optional[pd.Timestamp]:
+    """Inverse of date_to_block_height (None before the block map)."""
+    if _DATES is None or _BLOCKS is None or h < float(_BLOCKS[0]):
+        return None
+    if h <= float(_BLOCKS[-1]):
+        days = (_DATES - _DATES[0]).days.values.astype(np.float64)
+        dd = float(np.interp(h, _BLOCKS.astype(np.float64), days))
+        return _DATES[0] + pd.Timedelta(days=round(dd))
+    return _DATES[-1] + pd.Timedelta(
+        days=round((h - float(_BLOCKS[-1])) / 144.0))
+
+
+def year_block_heights(years) -> list:
+    """[(year, block height on 1 Jan of that year)] for the block axis's
+    calendar markers (see date_to_block_height). Years before the block map
+    starts are skipped."""
+    out = []
+    for y in years:
+        h = date_to_block_height(f"{int(y)}-01-01")
+        if h is not None:
+            out.append((int(y), h))
+    return out
+
+
 def build_fit_input(scale: str, t0, weighting: str) -> FitInput:
     """Build a FitInput for the given scale + t0 + weighting.
 

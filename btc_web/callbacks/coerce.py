@@ -1,5 +1,7 @@
 """Type coercion helpers and lot formatting."""
 
+import math
+
 from btc_core import fmt_price
 
 
@@ -29,6 +31,22 @@ def _ci(val: object, default: int, lo: int | None = None, hi: int | None = None)
 def _cf(val: object, default: float, lo: float | None = None, hi: float | None = None) -> float:
     """Coerce to float. Returns default when val is None."""
     v = float(val) if val is not None else default
+    if lo is not None and v < lo:
+        v = lo
+    if hi is not None and v > hi:
+        v = hi
+    return v
+
+
+def _cf_or(val: object, default: float, lo: float | None = None,
+           hi: float | None = None) -> float:
+    """Float twin of ``_ci_or``: non-finite / non-numeric → default; clamped."""
+    try:
+        v = float(val)
+        if not math.isfinite(v):
+            v = default
+    except (TypeError, ValueError, OverflowError):
+        v = default
     if lo is not None and v < lo:
         v = lo
     if hi is not None and v > hi:

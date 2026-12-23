@@ -276,3 +276,54 @@ def test_non_json_reply_reports_what_bitcoind_said(status, reason, body, expect)
     assert "Expecting value" not in msg, (
         "the JSONDecodeError leaked through instead of the server's own "
         f"message: {msg}")
+
+
+# ── stalled node: refuse, don't freeze heights ──────────────────────────────
+# 2026-11-25 .. 2026-12-18 bitcoind stopped advancing at block 977576 while
+# still answering RPC. --append looked up "last block before midnight"
+# against that stale tip and wrote 977576 for 23 days; the row-count gate
+# passed. A date whose midnight is past the tip's time cannot be answered.
+
+def _chain(n, start_ts=1265932800):
+    heights = list(range(0, n))
+    hashes = [f"hash{h:06d}" for h in heights]
+    times = [start_ts + h * 600 for h in heights]
+    return heights, hashes, times
+
+
+def test_append_refuses_when_tip_is_behind_a_missing_date(monkeypatch, tmp_path):
+    # 300 blocks ≈ 2.08 days from 2010-02-12 00:00: the tip never reaches
+    # midnight after 2010-02-14, so 2010-02-14 / 02-15 cannot be filled.
+    heights, hashes, times = _chain(300)
+    conn = _FakeConn(_make_dispatch(heights, hashes, times))
+    _stub_auth_cache(monkeypatch, conn)
+    monkeypatch.setattr(bm, "_get_conn", lambda: conn)
+    price_csv = tmp_path / "BitcoinPricesDaily.csv"
+    price_csv.write_text(
+        "Date,Price\n2/12/10,100\n2/13/10,101\n2/14/10,102\n2/15/10,103\n")
+    block_csv = tmp_path / "BitcoinBlocksDaily.csv"
+    original = "date,blockheight\n2010-02-12,143\n"
+    block_csv.write_text(original)
+    monkeypatch.setattr(bm, "_PRICE_CSV", price_csv)
+    monkeypatch.setattr(bm, "_BLOCK_CSV", block_csv)
+
+    with pytest.raises(SystemExit) as exc:
+        bm.main_append()
+    assert exc.value.code == 4
+    assert block_csv.read_text() == original      # nothing written
+
+
+def test_verify_window_clamped_to_tip(monkeypatch, tmp_path):
+    # Newest row within 500 blocks of the tip: the ±500 fetch window used
+    # to run past the tip ("Block height out of range").
+    heights, hashes, times = _chain(700)
+    conn = _FakeConn(_make_dispatch(heights, hashes, times))
+    _stub_auth_cache(monkeypatch, conn)
+    monkeypatch.setattr(bm, "_get_conn", lambda: conn)
+    price_csv = tmp_path / "BitcoinPricesDaily.csv"
+    price_csv.write_text("Date,Price\n2/12/10,100\n2/13/10,101\n")
+    block_csv = tmp_path / "BitcoinBlocksDaily.csv"
+    block_csv.write_text("date,blockheight\n2010-02-12,143\n2010-02-13,287\n")
+    monkeypatch.setattr(bm, "_PRICE_CSV", price_csv)
+    monkeypatch.setattr(bm, "_BLOCK_CSV", block_csv)
+    bm.main_verify()                               # no exception

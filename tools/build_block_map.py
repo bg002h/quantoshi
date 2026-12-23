@@ -221,6 +221,27 @@ def _fetch_headers_batched(h_start: int, h_end: int) -> tuple[list[int], list[in
     return heights, times
 
 
+def _require_tip_covers(dates, times: list[int]) -> None:
+    """Exit 4 unless the node's chain reaches midnight after the newest date.
+
+    A stalled bitcoind (2026-11-25 .. 12-18: stuck at 977576 while still
+    answering RPC) makes the "last block before midnight" lookup return
+    the stale tip for every later date — frozen heights that pass the
+    daily job's row-count gate. A date whose midnight is past the tip's
+    time has no answer yet, so refuse instead of writing one."""
+    if len(dates) == 0:
+        return
+    newest = max(pd.to_datetime(dates))
+    tip_time = max(times) if times else 0
+    target = _midnight_utc_next(newest)
+    if tip_time < target:
+        _LOG.error(
+            "bitcoind tip (block time %s UTC) is behind midnight after %s — "
+            "node not synced/stalled; refusing to write block heights",
+            pd.Timestamp(tip_time, unit="s"), newest.strftime("%Y-%m-%d"))
+        sys.exit(4)
+
+
 def _build_block_map(dates: pd.DatetimeIndex,
                       heights: list[int],
                       times: list[int]) -> pd.DataFrame:
@@ -244,6 +265,7 @@ def main_full():
     h_start = 0
     _LOG.info("fetching headers %d..%d (%d blocks)", h_start, tip, tip - h_start + 1)
     heights, times = _fetch_headers_batched(h_start, tip)
+    _require_tip_covers(dates, times)
     df = _build_block_map(dates, heights, times)
     tmp_path = _BLOCK_CSV.with_suffix(".csv.tmp")
     df.to_csv(tmp_path, index=False)
@@ -269,6 +291,7 @@ def main_append():
     days_span = (pd.Timestamp.today().normalize() - missing_ts.min()).days
     h_start = max(0, tip - days_span * 150 - 1000)
     heights, times = _fetch_headers_batched(h_start, tip)
+    _require_tip_covers(missing_ts, times)
     new_rows = _build_block_map(missing_ts, heights, times)
     combined = (pd.concat([existing, new_rows])
                   .sort_values("date")
@@ -291,7 +314,9 @@ def main_verify():
     sampled = df.iloc[indices]
     min_h = int(sampled["blockheight"].min())
     max_h = int(sampled["blockheight"].max())
-    heights, times = _fetch_headers_batched(max(0, min_h - 500), max_h + 500)
+    tip = _rpc("getblockcount")
+    heights, times = _fetch_headers_batched(max(0, min_h - 500),
+                                            min(max_h + 500, tip))
     running_max = _compute_running_max(times)
     errors = []
     for i in indices:

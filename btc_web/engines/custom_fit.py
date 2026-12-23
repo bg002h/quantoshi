@@ -164,6 +164,28 @@ def block_height_to_date(h: float) -> Optional[pd.Timestamp]:
         days=round((h - float(_BLOCKS[-1])) / 144.0))
 
 
+def block_heights_to_date_strings(heights) -> list:
+    """Vectorised block_height_to_date for hover text: "YYYY-MM-DD" inside
+    the block map, "~YYYY-MM-DD" when projected past it (144/day), "—"
+    before it starts."""
+    h = np.asarray(heights, float)
+    if _DATES is None or _BLOCKS is None:
+        return ["\u2014"] * len(h)
+    blocks = _BLOCKS.astype(np.float64)
+    days = (_DATES - _DATES[0]).days.values.astype(np.float64)
+    past = h <= blocks[-1]
+    dd = np.where(past, np.interp(h, blocks, days),
+                  days[-1] + (h - blocks[-1]) / 144.0)
+    ts = _DATES[0] + pd.to_timedelta(np.round(dd), unit="D")
+    out = []
+    for hi, p_, t in zip(h, past, ts):
+        if hi < blocks[0]:
+            out.append("\u2014")
+        else:
+            out.append(("" if p_ else "~") + t.strftime("%Y-%m-%d"))
+    return out
+
+
 def year_block_heights(years) -> list:
     """[(year, block height on 1 Jan of that year)] for the block axis's
     calendar markers (see date_to_block_height). Years before the block map

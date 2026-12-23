@@ -620,3 +620,60 @@ def test_display_minor_grid_and_zoom_lock():
     off = ct._build_figure(r, "calendar", "2009-07-25", chart_zoom=False)
     on = ct._build_figure(r, "calendar", "2009-07-25", chart_zoom=True)
     assert off.layout.dragmode != on.layout.dragmode
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Standard-chart look: palette, typography, watermark, hover dates
+# ──────────────────────────────────────────────────────────────────────────
+
+def test_style_follows_palette_and_standard_layout():
+    ct = _ct()
+    import theme
+    from colors import SCATTER_POINT
+    from figures.common import _get_model_color
+    r = _pl_result("calendar", "2009-07-25")
+    r["hybppl"] = cf.fit_hybppl(cf.build_fit_input("calendar", "2009-07-25", "none"))
+    fig = ct._build_figure(r, "calendar", "2009-07-25", palette="cb-brian")
+    by = {t.name.split(" (")[0]: t for t in fig.data}
+    assert by["PL"].line.color == _get_model_color("pl", {"palette": "cb-brian"})
+    assert by["HybPPL"].line.color == _get_model_color("hybppl", {"palette": "cb-brian"})
+    assert by["PL"].line.color != _get_model_color("pl", {"palette": "default"})
+    assert by["Price"].marker.color == SCATTER_POINT
+    assert fig.layout.paper_bgcolor == theme.PLOT_BG_COLOR
+    assert fig.layout.yaxis.tickprefix == "$"
+    assert len(fig.layout.images) == 1                     # watermark logo
+    assert any(a.text == "quantoshi.xyz" for a in fig.layout.annotations)
+
+
+def test_style_legend_position_moves_watermark():
+    ct = _ct()
+    r = _pl_result("calendar", "2009-07-25")
+    fig = ct._build_figure(r, "calendar", "2009-07-25", legend_pos="bottom-right")
+    assert fig.layout.legend.xanchor == "right"
+    assert fig.layout.images[0].xanchor == "left"
+
+
+def test_block_axis_fit_hover_shows_dates():
+    ct = _ct()
+    t0 = 100000
+    r = _pl_result("block", 0)
+    fig = ct._build_figure(r, "block", str(t0), xrange=[2012, 2035])
+    pl = [t for t in fig.data if t.name.startswith("PL")][0]
+    assert "%{customdata[0]}" in pl.hovertemplate
+    last = float(cf._BLOCKS[-1])
+    for x, (d,) in zip(pl.x, pl.customdata):
+        h = x + t0
+        if h <= last:
+            assert d == cf.block_height_to_date(h).strftime("%Y-%m-%d")
+        else:
+            assert d.startswith("~")
+    assert any(d.startswith("~") for (d,) in pl.customdata)
+
+
+def test_inactive_cta_only_bumps_redraw_on_deactivate():
+    ct = _ct()
+    from dash import no_update
+    assert ct._inactive_outputs("cta-active", 4) == (
+        no_update, "Standard view restored.", 5)
+    for trig in ("bub-ptsize", "palette-store", "bub-toggles", "bub-xrange"):
+        assert ct._inactive_outputs(trig, 4) == (no_update,) * 3

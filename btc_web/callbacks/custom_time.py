@@ -20,6 +20,7 @@ import _app_ctx
 from colors import (
     DIM_TEXT, MODEL_TRACE_COLORS, TRACE_WIDTH, FALLBACK_MODEL_GRAY,
     UI_FONT_SM, TODAY_LINE_COLOR, HALVING_LINE_COLOR, HALVING_PAST_OPACITY,
+    SCATTER_POINT, PLOT_BG_COLOR, MC_LEGEND_BG_ALPHA,
     HALVING_FUTURE_OPACITY, TRACE_WIDTH_HALVING, CHART_FONT_LEGEND,
 )
 from engines import custom_fit as cf
@@ -27,6 +28,8 @@ from callbacks.coerce import _ci_or, _cf_or
 from tab_defaults import BUBBLE
 from figures.common import (
     _HALVING_EPOCHS, _LOG_MINOR, _today_line_shapes, apply_zoom_lock,
+    _base_layout, _apply_sans_typography, _apply_watermark, _get_model_color,
+    _get_palette, _MC_LEGEND_POS, _hex_alpha,
 )
 from layout.common import _bands_to_qs
 from _custom_time_presets import CAL_PRESET_BY_KEY, BLK_PRESET_BY_KEY
@@ -291,6 +294,17 @@ def _x_for_year(scale: str, t0_label: str, year: float):
     return (0.0 if h is None else h) - int(t0_label)
 
 
+def _inactive_outputs(trigger, tick):
+    """Outputs while the CTA is off. Only the act of switching it off bumps
+    bub-redraw-tick (so update_bubble writes the standard figure back);
+    any other input changing while it is off — a Tab-1 display control,
+    the palette — is already redrawn by update_bubble itself, so bumping
+    again would build the standard figure twice."""
+    if trigger == "cta-active":
+        return no_update, "Standard view restored.", (tick or 0) + 1
+    return no_update, no_update, no_update
+
+
 def _build_figure(results: dict, scale: str, t0_label: str,
                    xscale: str = "log", yscale: str = "log",
                    xrange=None, yrange=None, auto_y=True,
@@ -298,13 +312,17 @@ def _build_figure(results: dict, scale: str, t0_label: str,
                    pt_size: int = 3, pt_alpha: float = 0.5,
                    show_today: bool = False, show_halvings: bool = False,
                    minor_grid: bool = False,
-                   chart_zoom=None) -> go.Figure:
+                   chart_zoom=None, palette: str = "default",
+                   legend_pos: str = "outside") -> go.Figure:
     """Build the Custom Time Axis figure. Uses the numeric `t` (years since
     t₀ or block offset) as the x-axis so log scaling works correctly.
     Honors the Tab 1 Axes & Range panel (on both axes — the block axis maps
     the year range through the block map) and the Display settings that
     apply to a fit-only chart: legend, data points (size/alpha), today line,
     halving lines, minor grid, chart zoom (None = leave Plotly's default).
+    Styled like the standard bubble chart: active palette's model colours
+    and today line, _base_layout + sans typography, legend position, and
+    the watermark (moved left when the legend sits bottom-right).
     """
     fig = go.Figure()
     if cf._DATES is None or cf._PRICES is None:
@@ -322,9 +340,8 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         _hover_scatter = (
             "<b>%{fullData.name}</b><br>block %{x:,.0f}<br>"
             "%{customdata[0]}<br>$%{y:,.0f}<extra></extra>")
-        _hover_line = (
-            "<b>%{fullData.name}</b><br>block %{x:,.0f}<br>"
-            "$%{y:,.0f}<extra></extra>")
+        # Fit lines: date from the block map ("~" = projected at 144/day).
+        _hover_line = _hover_scatter
 
     # x values for the price scatter: years since t₀ OR raw block offset
     if scale == "calendar":
@@ -355,7 +372,7 @@ def _build_figure(results: dict, scale: str, t0_label: str,
     if show_data:
         fig.add_trace(go.Scatter(
             x=x_scatter, y=p_scatter, mode="markers",
-            marker=dict(size=pt_size, color=DIM_TEXT, opacity=pt_alpha),
+            marker=dict(size=pt_size, color=SCATTER_POINT, opacity=pt_alpha),
             name=scatter_label,
             customdata=[[d] for d in d_scatter],
             hovertemplate=_hover_scatter,
@@ -394,16 +411,13 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         if xrange_lo < t_min_data:
             t_min_ext = xrange_lo
 
-    colors = {
-        "PL":       MODEL_TRACE_COLORS.get("pl", FALLBACK_MODEL_GRAY),
-        "QR":       MODEL_TRACE_COLORS.get("qr", FALLBACK_MODEL_GRAY),
-        "BM floor": MODEL_TRACE_COLORS.get("bub", FALLBACK_MODEL_GRAY),
-        "Exp":      MODEL_TRACE_COLORS.get("exp", FALLBACK_MODEL_GRAY),
-        "Gomp":     MODEL_TRACE_COLORS.get("gomp", FALLBACK_MODEL_GRAY),
-        "HybPPL":   MODEL_TRACE_COLORS.get("hybppl", FALLBACK_MODEL_GRAY),
+    pal_p = {"palette": palette or "default"}
+    colors = {name: _get_model_color(key, pal_p) for name, key in (
+        ("PL", "pl"), ("QR", "qr"), ("BM floor", "bub"), ("Exp", "exp"),
+        ("Gomp", "gomp"), ("HybPPL", "hybppl"),
         # Same hue as HybPPL; told apart by dash pattern (see _DASHES).
-        "HybPPL 0\u00b71u": MODEL_TRACE_COLORS.get("hybppl", FALLBACK_MODEL_GRAY),
-    }
+        ("HybPPL 0\u00b71u", "hybppl"),
+    )}
     _DASHES = {"HybPPL 0\u00b71u": "dash"}
 
     # Pre-compute per-t_plot date strings for calendar mode so each fit
@@ -412,7 +426,8 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         if scale == "calendar":
             ts = t0_ts + pd.to_timedelta(t_plot_arr * 365.25, unit="D")
             return [[d.strftime("%Y-%m-%d")] for d in ts]
-        return None  # block mode uses %{x} from the trace x values
+        return [[d] for d in cf.block_heights_to_date_strings(
+            np.asarray(t_plot_arr, float) + int(t0_label))]
 
     for r in results.values():
         if r is None:
@@ -463,7 +478,7 @@ def _build_figure(results: dict, scale: str, t0_label: str,
                 hovertemplate=_hover_line,
             ))
 
-    yaxis_cfg = dict(type=yscale, title="USD")
+    yaxis_cfg = dict(type=yscale, tickprefix="$")
     if not auto_y and yrange is not None and len(yrange) == 2:
         # bub-yrange is in log10 price units — apply directly when log,
         # or convert to linear price range when linear.
@@ -581,7 +596,9 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         if (x_today is not None and x_vis[0] <= x_today <= x_vis[1]
                 and (not xlog or x_today > 0)):
             shapes.extend(_today_line_shapes(
-                x_today, 0, 1, TODAY_LINE_COLOR, glow=True, yref="paper"))
+                x_today, 0, 1,
+                _get_palette(pal_p).get("today_line", TODAY_LINE_COLOR),
+                glow=True, yref="paper"))
     if show_halvings:
         for x_h, yr, est in _halving_marks(scale, t0_label):
             if not (x_vis[0] <= x_h <= x_vis[1]) or (xlog and x_h <= 0):
@@ -602,16 +619,27 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         yaxis_cfg["minor"] = (dict(_LOG_MINOR) if yscale == "log"
                               else dict(showgrid=True))
 
-    fig.update_layout(
-        yaxis=yaxis_cfg,
-        xaxis=xaxis_cfg,
+    # Standard chart template (figures/bubble.py): _base_layout, then our
+    # axis settings, legend position, sans typography, watermark.
+    layout = _base_layout(
         title=f"Custom Time Axis \u2014 t\u2080 = {t0_label}",
-        template="plotly_white",
-        margin=dict(l=60, r=30, t=60, b=60),
-        showlegend=show_legend,
-        shapes=shapes,
-        annotations=annots,
-    )
+        xlabel=xaxis_cfg.pop("title", ""), ylabel="")
+    layout["xaxis"].update(xaxis_cfg)
+    layout["yaxis"].update(yaxis_cfg)
+    layout["showlegend"] = show_legend
+    if legend_pos != "outside" and legend_pos in _MC_LEGEND_POS:
+        pos = _MC_LEGEND_POS[legend_pos]
+        layout["legend"].update(
+            x=pos["x"], y=pos["y"],
+            xanchor=pos["xanchor"], yanchor=pos["yanchor"],
+            bgcolor=_hex_alpha(PLOT_BG_COLOR, MC_LEGEND_BG_ALPHA),
+        )
+    layout["shapes"] = shapes
+    layout["annotations"] = annots
+    _apply_sans_typography(layout)
+    fig.update_layout(layout)
+    _apply_watermark(fig, pos=("bottom-left" if legend_pos == "bottom-right"
+                               else "bottom-right"))
     if chart_zoom is not None:
         apply_zoom_lock(fig, bool(chart_zoom))
     return fig
@@ -645,6 +673,8 @@ def _build_figure(results: dict, scale: str, t0_label: str,
     Input("bub-toggles", "value"),
     Input("bub-ptsize", "value"),
     Input("bub-ptalpha", "value"),
+    Input("bub-legend-pos", "value"),
+    Input("palette-store", "data"),
     # Tab 1 Projection Quantiles — QR fit uses the user's selection.
     Input("bub-qs", "value"),
     Input("bub-qs-mode", "value"),
@@ -657,6 +687,7 @@ def custom_time_callback(active, scale, cal_preset, cal_custom,
                           blk_preset, blk_custom, weighting, models,
                           bub_xscale, bub_yscale, bub_xrange, bub_yrange,
                           bub_auto_y, bub_toggles, bub_ptsize, bub_ptalpha,
+                          bub_legend_pos, palette_key,
                           bub_qs, bub_qs_mode, bub_qs_adv, tick,
                           snapshot_pending=False):
     """Route Custom Time Axis state changes to the bubble figure.
@@ -675,7 +706,8 @@ def custom_time_callback(active, scale, cal_preset, cal_custom,
     try:
         # 1. Deactivate → bump tick, preserve figure, restore status
         if not active or "yes" not in active:
-            return no_update, "Standard view restored.", (tick or 0) + 1
+            from dash import ctx
+            return _inactive_outputs(ctx.triggered_id, tick)
 
         # 2. Module readiness (block-mode only)
         if scale == "block" and cf._BLOCKS is None:
@@ -759,6 +791,8 @@ def custom_time_callback(active, scale, cal_preset, cal_custom,
             show_halvings="show_halvings" in toggles,
             minor_grid="minor_grid" in toggles,
             chart_zoom="chart_zoom" in toggles,
+            palette=palette_key or "default",
+            legend_pos=bub_legend_pos or "outside",
         )
         sample_counts = [r.n_samples for r in results.values() if r is not None]
         total_n = max(sample_counts, default=0)

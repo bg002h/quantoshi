@@ -350,7 +350,7 @@ Multi-model heatmap switching via pill buttons (added in `a94a987`):
 ### Custom Time Axis (CTA) on Tab 1
 
 - Layout: `layout/custom_time.py`. Callbacks: `callbacks/custom_time.py`. Fit engine: `engines/custom_fit.py`.
-- "Activate Custom Time Axis" checkbox unhides a panel letting the user re-fit a subset of {PL, QR, BM-floor, Exp, Gompertz} at a user-chosen `t₀` in either calendar (date picker) or block (block-height picker) space. Weighting options: none / inv_t / inv_sqrt_t / log_density.
+- "Activate Custom Time Axis" checkbox unhides a panel letting the user re-fit a subset of {PL, QR, BM-floor, Exp, Gompertz, HybPPL} at a user-chosen `t₀` in either calendar (date picker) or block (block-height picker) space. Weighting options: none / inv_t / inv_sqrt_t / log_density.
 - Gompertz fit normalises t internally (`t / t.max()`) so the `r` parameter is scale-invariant across calendar and block modes. Without this, block-mode produced a near-step function at t₀.
 - Log-log fit lines extrapolate only down to `r.t_plot[0]` (the fit's own training t_min), preventing Plotly's log-y auto-range from stretching to ~$10⁻³² when `bub-xrange` covers pre-data time.
 

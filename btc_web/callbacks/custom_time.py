@@ -305,6 +305,37 @@ def _inactive_outputs(trigger, tick):
     return no_update, no_update, no_update
 
 
+def _auto_y_range(traces, x_vis, ylog: bool, pad_frac: float = 0.05):
+    """[lo, hi] for the y axis covering every trace point with x in x_vis
+    (log10 units on a log axis), padded by pad_frac of the span. None when
+    no point is in the window."""
+    ys = []
+    for tr in traces:
+        if tr.x is None or tr.y is None:
+            continue
+        x = np.asarray(tr.x, float)
+        y = np.asarray(tr.y, float)
+        m = (x >= x_vis[0]) & (x <= x_vis[1]) & np.isfinite(y)
+        if ylog:
+            m &= y > 0
+        if m.any():
+            ys.append(np.log10(y[m]) if ylog else y[m])
+    if not ys:
+        return None
+    v = np.concatenate(ys)
+    lo, hi = float(v.min()), float(v.max())
+    if hi > lo:
+        pad = pad_frac * (hi - lo)
+    elif ylog:
+        pad = 0.1
+    else:   # flat series: pad 10% of its level, or 1 when it sits at 0
+        pad = abs(hi) * 0.1 if hi != 0 else 1.0
+    lo, hi = lo - pad, hi + pad
+    if not ylog and v.min() >= 0:
+        lo = max(lo, 0.0)
+    return [lo, hi]
+
+
 def _build_figure(results: dict, scale: str, t0_label: str,
                    xscale: str = "log", yscale: str = "log",
                    xrange=None, yrange=None, auto_y=True,
@@ -581,6 +612,16 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         x_vis = (float(x_scatter.min()) if len(x_scatter) else 0.0,
                  float(t_max_ext))
     xlog = xscale == "log"
+
+    # Auto Y: fit the points inside the visible x window. Plotly's own
+    # autorange spans every point in every trace — the 2010 data and the
+    # fit lines extended past the window — so narrowing the year range
+    # never tightened y. (The standard chart's clientside Auto Y writes
+    # bub-yrange from the standard models' grids, which don't apply here.)
+    if auto_y:
+        yr = _auto_y_range(fig.data, x_vis, yscale == "log")
+        if yr is not None:
+            yaxis_cfg["range"] = yr
 
     # Today line + halving lines (Display toggles). y spans the plot in
     # paper space so it works on log and linear y; labels are data-x on

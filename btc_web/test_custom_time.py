@@ -677,3 +677,36 @@ def test_inactive_cta_only_bumps_redraw_on_deactivate():
         no_update, "Standard view restored.", 5)
     for trig in ("bub-ptsize", "palette-store", "bub-toggles", "bub-xrange"):
         assert ct._inactive_outputs(trig, 4) == (no_update,) * 3
+
+
+# ──────────────────────────────────────────────────────────────────────────
+# Auto Y: fit the visible x window, not every point Plotly holds
+# ──────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("scale,t0", [("calendar", "2009-07-25"), ("block", 0)])
+def test_auto_y_fits_visible_window(scale, t0):
+    ct = _ct()
+    r = _pl_result(scale, t0)
+    fig = ct._build_figure(r, scale, str(t0), xrange=[2020, 2027], auto_y=True)
+    lo, hi = fig.layout.yaxis.range
+    # 2020-2027: BTC ≥ ~$4k, PL ≤ ~$1M; 2010 data ($0.05) must not count
+    assert 3.3 < lo < 4.0 and 5.0 < hi < 6.3, (lo, hi)
+    # every in-window point fits inside
+    for tr in fig.data:
+        x, y = np.asarray(tr.x, float), np.asarray(tr.y, float)
+        x_lo = ct._x_for_year(scale, str(t0), 2020)
+        x_hi = ct._x_for_year(scale, str(t0), 2027)
+        m = (x >= x_lo) & (x <= x_hi)
+        assert np.all(np.log10(y[m]) >= lo) and np.all(np.log10(y[m]) <= hi)
+
+
+def test_auto_y_linear_scale_and_manual_override():
+    ct = _ct()
+    r = _pl_result("calendar", "2009-07-25")
+    fig = ct._build_figure(r, "calendar", "2009-07-25", yscale="linear",
+                           xrange=[2020, 2027], auto_y=True)
+    lo, hi = fig.layout.yaxis.range
+    assert 0 <= lo < 10_000 and 100_000 < hi < 2_000_000, (lo, hi)
+    fig = ct._build_figure(r, "calendar", "2009-07-25", xrange=[2020, 2027],
+                           auto_y=False, yrange=[1, 7])
+    assert list(fig.layout.yaxis.range) == [1, 7]

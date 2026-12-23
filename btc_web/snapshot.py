@@ -611,7 +611,7 @@ _CHECKLIST_OPTIONS = {
     "cta-active":       ["yes"],
     # cta-models: order is LOAD-BEARING for bitmask encoding.
     # FREEZE THIS LIST. Reordering or removing entries breaks old share links.
-    "cta-models":       ["pl", "qr", "bm_floor", "exp", "gomp"],
+    "cta-models":       ["pl", "qr", "bm_floor", "exp", "gomp", "hybppl"],
     # ── Time Machine (Tab 1, appended 2026-08-10) ──
     # bub-timemachine-toggle: single-option checklist used as a toggle (1 bit).
     # bub-asof-slider is a plain int value, NOT a checklist -- not added here.

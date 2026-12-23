@@ -182,6 +182,95 @@ def test_fit_gomp_drops_t_le_zero():
 
 
 # ──────────────────────────────────────────────────────────────────────────
+# fit_hybppl
+# ──────────────────────────────────────────────────────────────────────────
+
+def _hyb_log10(t, A, B, C1, W_log, PHI1, D, C2, W_cal, PHI2):
+    ts = np.maximum(t, 0.1)
+    return (A + B * np.log10(ts)
+            + C1 * ts ** (-D) * np.cos(W_log * np.log(ts) + PHI1)
+            + C2 * np.cos(W_cal * ts + PHI2))
+
+
+_HYB_TRUE = (-1.15, 5.06, 0.69, 7.43, 1.44, 0.71, 0.23, 1.73, -1.93)
+
+
+def _hyb_synth(t_years, noise=0.03, seed=0):
+    rng = np.random.default_rng(seed)
+    return 10 ** (_hyb_log10(t_years, *_HYB_TRUE)
+                  + rng.normal(0, noise, len(t_years)))
+
+
+def test_fit_hybppl_recovers_calendar_oscillator():
+    t = np.arange(0.0, 16.0, 1 / 365.25)
+    fi = cf.FitInput(t=t, price=_hyb_synth(t), weighting="none")
+    r = cf.fit_hybppl(fi)
+    assert r is not None
+    assert r.name == "HybPPL"
+    assert r.r2 > 0.95
+    # Halving-cycle oscillator recovered (period ≈ 3.6 yr)
+    assert abs(r.params["W_cal"] - _HYB_TRUE[7]) < 0.15
+    assert abs(r.params["B"] - _HYB_TRUE[1]) < 0.5
+    # Legend's b= reads params["slope"]
+    assert r.params["slope"] == r.params["B"]
+
+
+def test_fit_hybppl_drops_first_year_equivalent():
+    t = np.arange(-1.0, 12.0, 1 / 365.25)
+    fi = cf.FitInput(t=t, price=_hyb_synth(np.maximum(t, 0.1)),
+                     weighting="none")
+    r = cf.fit_hybppl(fi)
+    assert r is not None
+    assert r.n_samples == int(np.sum(t >= 1.0))
+
+
+def test_fit_hybppl_returns_none_when_insufficient_samples():
+    fi = cf.FitInput(t=np.linspace(1.0, 3.0, 20),
+                     price=np.full(20, 100.0), weighting="none")
+    assert cf.fit_hybppl(fi) is None
+
+
+def test_fit_hybppl_block_units_equivalent_to_years():
+    """Same data on a block axis (units_per_year blocks per year) gives the
+    same curve: fitting happens in year-equivalent units."""
+    t = np.arange(0.0, 16.0, 1 / 365.25)
+    price = _hyb_synth(t)
+    upy = cf.BLOCKS_PER_YEAR
+    r_cal = cf.fit_hybppl(cf.FitInput(t=t, price=price, weighting="none"))
+    r_blk = cf.fit_hybppl(cf.FitInput(t=t * upy, price=price,
+                                      weighting="none", units_per_year=upy))
+    assert r_cal is not None and r_blk is not None
+    assert abs(r_cal.r2 - r_blk.r2) < 1e-3
+    # Stored period is in year-equivalents either way
+    assert abs(r_cal.params["W_cal"] - r_blk.params["W_cal"]) < 0.05
+    tt = np.array([2.0, 8.0, 15.0, 25.0])
+    y_cal = cf.hybppl_eval(r_cal.params, tt)
+    y_blk = cf.hybppl_eval(r_blk.params, tt * upy)
+    assert np.max(np.abs(y_cal - y_blk)) < 0.05
+
+
+def test_fit_hybppl_eval_matches_y_plot():
+    t = np.arange(0.0, 14.0, 1 / 365.25)
+    r = cf.fit_hybppl(cf.FitInput(t=t, price=_hyb_synth(t), weighting="none"))
+    assert np.allclose(cf.hybppl_eval(r.params, r.t_plot), r.y_plot)
+
+
+def test_fit_hybppl_weighted_runs():
+    t = np.arange(0.0, 14.0, 1 / 365.25)
+    r = cf.fit_hybppl(cf.FitInput(t=t, price=_hyb_synth(t),
+                                  weighting="inv_t"))
+    assert r is not None and np.isfinite(r.r2)
+
+
+def test_build_fit_input_block_mode_sets_units_per_year(monkeypatch):
+    monkeypatch.setattr(cf, "_BLOCKS", np.arange(len(cf._PRICES)) * 144)
+    fi = cf.build_fit_input(scale="block", t0=0, weighting="none")
+    assert fi.units_per_year == cf.BLOCKS_PER_YEAR
+    assert cf.build_fit_input(scale="calendar", t0="2009-07-25",
+                              weighting="none").units_per_year == 1.0
+
+
+# ──────────────────────────────────────────────────────────────────────────
 # fit_qr
 # ──────────────────────────────────────────────────────────────────────────
 
@@ -353,3 +442,21 @@ def test_duplicate_t_values_fit_ok():
     r_bm = cf.fit_bm_floor(fi)
     assert r_bm is not None
     assert r_bm.n_samples == n_expected, "fit_bm_floor silently deduped"
+
+
+def test_hybppl_extends_forward_and_reaches_figure():
+    """_eval_fit_on_range extrapolates HybPPL with its own params (no backward
+    extension past the fit window) and _build_figure draws one trace."""
+    from app import app  # noqa: F401  (registers _app_ctx.app first)
+    from callbacks import custom_time as ct
+    t = np.arange(0.0, 14.0, 1 / 365.25)
+    r = cf.fit_hybppl(cf.FitInput(t=t, price=_hyb_synth(t), weighting="none"))
+    t_ext, y_ext = ct._eval_fit_on_range(r, 0.01, 40.0)
+    assert t_ext[0] == pytest.approx(r.t_plot[0])
+    assert t_ext[-1] == pytest.approx(40.0)
+    assert np.allclose(y_ext, cf.hybppl_eval(r.params, t_ext))
+    fig = ct._build_figure({"hybppl": r}, "calendar", "2009-07-25",
+                           xscale="log", yscale="log", xrange=None,
+                           yrange=None, auto_y=True, show_legend=True)
+    names = [tr.name for tr in fig.data if tr.name and tr.name.startswith("HybPPL")]
+    assert len(names) == 1 and "b=" in names[0] and "R\u00b2=" in names[0]

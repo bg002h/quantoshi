@@ -131,6 +131,7 @@ def custom_time_panel():
                         {"label": " BM floor", "value": "bm_floor"},
                         {"label": " Exponential", "value": "exp"},
                         {"label": " Gompertz", "value": "gomp"},
+                        {"label": " HybPPL", "value": "hybppl"},
                     ],
                     value=["pl", "qr", "bm_floor"],
                     labelStyle={"display": "block"},

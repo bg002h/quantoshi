@@ -31,6 +31,10 @@ class FitInput:
     t: np.ndarray            # user-chosen scale (years or raw block-units)
     price: np.ndarray        # aligned with t
     weighting: str           # "none" | "inv_t" | "inv_sqrt_t" | "log_density"
+    # t-units per year: 1.0 on the calendar axis, BLOCKS_PER_YEAR on the
+    # block axis. Only models with a fixed-period term (HybPPL's calendar
+    # oscillator) need it, to keep their frequency bounds meaningful.
+    units_per_year: float = 1.0
 
 
 @dataclass
@@ -54,6 +58,11 @@ _PRICES: Optional[np.ndarray] = None
 _BLOCKS: Optional[np.ndarray] = None
 _BLOCK_CAP: Optional[int] = None
 _BLOCK_MAP_LOADED: bool = False
+
+# Nominal block rate (one per 10 min). On the block axis HybPPL's "calendar"
+# oscillator is fitted in these block-years, so a halving (210,000 blocks)
+# is ~3.99 of them.
+BLOCKS_PER_YEAR = 365.25 * 144
 
 
 def _load_price_arrays_once() -> None:
@@ -146,6 +155,8 @@ def build_fit_input(scale: str, t0, weighting: str) -> FitInput:
             raise RuntimeError(
                 "block map unavailable; cannot build block-mode FitInput")
         t_raw = (_BLOCKS - int(t0)).astype(np.float64)
+        return FitInput(t=t_raw, price=_PRICES, weighting=weighting,
+                        units_per_year=BLOCKS_PER_YEAR)
     else:
         raise ValueError(f"unknown scale {scale!r}")
     return FitInput(t=t_raw, price=_PRICES, weighting=weighting)
@@ -359,6 +370,125 @@ def fit_gomp(fi: FitInput) -> Optional[FitResult]:
         n_samples=n, r2=r2,
         elapsed_ms=(time.perf_counter() - t0_wall) * 1000,
         note=note,
+    )
+
+
+# HybPPL: log10 p = A + B·log10(t) + C1·t^-D·cos(W_log·ln t + PHI1)
+#                  + C2·cos(W_cal·t + PHI2)
+# Same form and DE bounds as tools/fit_hybppl.py, except A and B are widened
+# because a user-chosen t0 moves them far from the 2009-07-25 values.
+_HYB_BOUNDS = [
+    (-6.0, 6.0),       # A
+    (0.5, 10.0),       # B
+    (0.01, 3.0),       # C1
+    (2.0, 40.0),       # W_log (rad per unit ln t)
+    (-np.pi, np.pi),   # PHI1
+    (0.01, 2.0),       # D
+    (0.0, 2.0),        # C2
+    (0.5, 10.0),       # W_cal (rad per year-equivalent)
+    (-np.pi, np.pi),   # PHI2
+]
+_HYB_KEYS = ("A", "B", "C1", "W_log", "PHI1", "D", "C2", "W_cal", "PHI2")
+_HYB_T_MIN_YEARS = 1.0   # fit window starts 1 yr after t0, as in fit_hybppl.py
+_HYB_DE_POINTS = 400
+
+
+def _hyb_log10_years(ty, A, B, C1, W_log, PHI1, D, C2, W_cal, PHI2):
+    """HybPPL in year-equivalent t. Broadcasts over a (k, 1) parameter
+    column against a (n,) t row for vectorised DE."""
+    ts = np.maximum(ty, 0.1)
+    return (A + B * np.log10(ts)
+            + C1 * ts ** (-D) * np.cos(W_log * np.log(ts) + PHI1)
+            + C2 * np.cos(W_cal * ts + PHI2))
+
+
+def hybppl_eval(params: dict, t) -> np.ndarray:
+    """Evaluate a fit_hybppl result's log10 price at raw-axis t."""
+    ty = np.asarray(t, float) / params["units_per_year"]
+    return _hyb_log10_years(ty, *(params[k] for k in _HYB_KEYS))
+
+
+def fit_hybppl(fi: FitInput) -> Optional[FitResult]:
+    """HybPPL — damped log-periodic + undamped fixed-period oscillator on a
+    power law, fitted by vectorised differential evolution + least-squares
+    polish.
+
+    Fitting runs in year-equivalent units (t / fi.units_per_year) so the
+    fixed-period oscillator's frequency bounds mean the same thing on the
+    calendar and block axes; on the block axis it is a block-periodic
+    (halving-locked) term. Samples earlier than one year-equivalent after
+    t0 are dropped (the damped term diverges as t -> 0), matching the
+    production HybPPL fit. Honors fi.weighting via _compute_weights.
+    """
+    import scipy.optimize as sopt
+    t0_wall = time.perf_counter()
+    upy = float(fi.units_per_year)
+    mask = fi.t >= _HYB_T_MIN_YEARS * upy
+    t = fi.t[mask]
+    price = fi.price[mask]
+    n = len(t)
+    if n < 50:
+        return None
+    ty = t / upy
+    log_p = np.log10(price)
+    weights, degraded = _compute_weights(ty, fi.weighting)
+    sqrt_w = np.sqrt(weights)
+
+    # The global DE search runs on a ~_HYB_DE_POINTS subsample (the daily
+    # series is heavily oversampled for 9 smooth parameters); least-squares
+    # then polishes on every sample. On real data this lands on the same
+    # optimum as a full-data DE (cost equal to 1e-6) in ~1 s instead of ~20 s
+    # — the callback is synchronous.
+    stride = max(1, n // _HYB_DE_POINTS)
+    ty_s, lp_s, w_s = ty[::stride], log_p[::stride], weights[::stride]
+
+    def _objective(pop):
+        # vectorized=True: pop is (9, S); return (S,) costs.
+        pred = _hyb_log10_years(ty_s[None, :], *(p[:, None] for p in pop))
+        return np.sum(w_s * (lp_s - pred) ** 2, axis=1)
+
+    def _resid(p):
+        return sqrt_w * (log_p - _hyb_log10_years(ty, *p))
+
+    try:
+        res = sopt.differential_evolution(
+            _objective, _HYB_BOUNDS, maxiter=1000, seed=42, tol=1e-6,
+            polish=False, popsize=15, vectorized=True, updating="deferred",
+        )
+        popt = res.x
+        lo, hi = zip(*_HYB_BOUNDS)
+        ls = sopt.least_squares(_resid, popt, bounds=(lo, hi))
+        if ls.success and ls.cost * 2 <= float(np.sum(_resid(popt) ** 2)):
+            popt = ls.x
+    except Exception as e:
+        _LOG.warning("fit_hybppl failed: %s", e)
+        return None
+
+    params = {k: float(v) for k, v in zip(_HYB_KEYS, popt)}
+    params["units_per_year"] = upy
+    params["slope"] = params["B"]          # legend's b=
+
+    pred = _hyb_log10_years(ty, *popt)
+    wbar = (weights * log_p).sum() / weights.sum()
+    ss_res = float((weights * (log_p - pred) ** 2).sum())
+    ss_tot = float((weights * (log_p - wbar) ** 2).sum())
+    r2 = 1.0 - ss_res / ss_tot if ss_tot > 0 else float("nan")
+
+    t_plot = np.logspace(np.log10(t.min()), np.log10(t.max() * 1.1),
+                         _T_PLOT_POINTS)
+    y_plot = hybppl_eval(params, t_plot)
+    period = 2 * np.pi / params["W_cal"]
+    unit = "yr" if upy == 1.0 else "block-yr"
+    note_parts = [
+        f"cycle period {period:.2f} {unit}",
+        "weighting degraded (n<30)" if degraded else None,
+    ]
+    return FitResult(
+        name="HybPPL", params=params,
+        t_plot=t_plot, y_plot=y_plot,
+        n_samples=n, r2=r2,
+        elapsed_ms=(time.perf_counter() - t0_wall) * 1000,
+        note=" | ".join(p for p in note_parts if p),
     )
 
 

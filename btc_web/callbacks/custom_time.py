@@ -64,6 +64,15 @@ def _eval_fit_on_range(r, t_min: float, t_max: float):
             return r.t_plot, r.y_plot
         y_plot = K * np.exp(-np.exp(-r_ * (t_plot - t0)))
         return t_plot, y_plot
+    elif r.name == "HybPPL":
+        # Like the log-log models: never extrapolate backward past the fit's
+        # t_min (the damped term diverges toward t0). Forward is unbounded.
+        lo = max(t_min, fit_t_min)
+        hi = max(t_max, lo * 2)
+        t_plot = np.logspace(np.log10(lo), np.log10(hi), _T_PLOT_POINTS)
+        if "W_cal" not in (r.params or {}):
+            return r.t_plot, r.y_plot
+        return t_plot, cf.hybppl_eval(r.params, t_plot)
     else:
         # Log-log models: floor at the fit's t_min so we never extrapolate
         # backward past the data. Forward extrapolation (future projections)
@@ -333,6 +342,7 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         "BM floor": MODEL_TRACE_COLORS.get("bub", FALLBACK_MODEL_GRAY),
         "Exp":      MODEL_TRACE_COLORS.get("exp", FALLBACK_MODEL_GRAY),
         "Gomp":     MODEL_TRACE_COLORS.get("gomp", FALLBACK_MODEL_GRAY),
+        "HybPPL":   MODEL_TRACE_COLORS.get("hybppl", FALLBACK_MODEL_GRAY),
     }
 
     # Pre-compute per-t_plot date strings for calendar mode so each fit
@@ -585,6 +595,8 @@ def custom_time_callback(active, scale, cal_preset, cal_custom,
             results["exp"] = cf.fit_exp(fi)
         if "gomp" in models:
             results["gomp"] = cf.fit_gomp(fi)
+        if "hybppl" in models:
+            results["hybppl"] = cf.fit_hybppl(fi)
 
         elapsed_ms = int((time.perf_counter() - t_start) * 1000)
         if elapsed_ms > 5000:

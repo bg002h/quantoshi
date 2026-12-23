@@ -132,6 +132,8 @@ def custom_time_panel():
                         {"label": " Exponential", "value": "exp"},
                         {"label": " Gompertz", "value": "gomp"},
                         {"label": " HybPPL", "value": "hybppl"},
+                        {"label": " HybPPL 0\u00b71u (PL + undamped cycle)",
+                         "value": "hybppl_0_1u"},
                     ],
                     value=["pl", "qr", "bm_floor"],
                     labelStyle={"display": "block"},

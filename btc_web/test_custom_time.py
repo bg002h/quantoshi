@@ -262,6 +262,24 @@ def test_fit_hybppl_weighted_runs():
     assert r is not None and np.isfinite(r.r2)
 
 
+def test_fit_hybppl_0_1u_has_no_log_oscillator():
+    """PL + one undamped calendar oscillator (production cfg_0_1u form)."""
+    t = np.arange(0.0, 16.0, 1 / 365.25)
+    ty = np.maximum(t, 0.1)
+    rng = np.random.default_rng(1)
+    log_p = (-1.2 + 5.1 * np.log10(ty) + 0.25 * np.cos(1.75 * ty - 2.0)
+             + rng.normal(0, 0.03, len(t)))
+    r = cf.fit_hybppl(cf.FitInput(t=t, price=10 ** log_p, weighting="none"),
+                      log_osc=False)
+    assert r is not None
+    assert r.name == "HybPPL 0\u00b71u"
+    assert r.params["C1"] == 0.0
+    assert abs(r.params["W_cal"] - 1.75) < 0.05
+    assert abs(r.params["C2"] - 0.25) < 0.03
+    assert r.r2 > 0.95
+    assert np.allclose(cf.hybppl_eval(r.params, r.t_plot), r.y_plot)
+
+
 def test_build_fit_input_block_mode_sets_units_per_year(monkeypatch):
     monkeypatch.setattr(cf, "_BLOCKS", np.arange(len(cf._PRICES)) * 144)
     fi = cf.build_fit_input(scale="block", t0=0, weighting="none")
@@ -460,3 +478,14 @@ def test_hybppl_extends_forward_and_reaches_figure():
                            yrange=None, auto_y=True, show_legend=True)
     names = [tr.name for tr in fig.data if tr.name and tr.name.startswith("HybPPL")]
     assert len(names) == 1 and "b=" in names[0] and "R\u00b2=" in names[0]
+    # 0·1u shares HybPPL's hue; a dash pattern tells them apart
+    r01 = cf.fit_hybppl(cf.FitInput(t=t, price=_hyb_synth(t), weighting="none"),
+                        log_osc=False)
+    fig = ct._build_figure({"hybppl": r, "hybppl_0_1u": r01}, "calendar",
+                           "2009-07-25", show_legend=True)
+    tr = {t_.name.split(" (")[0]: t_ for t_ in fig.data
+          if t_.name and t_.name.startswith("HybPPL")}
+    assert set(tr) == {"HybPPL", "HybPPL 0\u00b71u"}
+    assert tr["HybPPL"].line.color == tr["HybPPL 0\u00b71u"].line.color
+    assert tr["HybPPL 0\u00b71u"].line.dash == "dash"
+    assert tr["HybPPL"].line.dash in (None, "solid")

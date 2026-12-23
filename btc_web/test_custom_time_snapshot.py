@@ -32,7 +32,7 @@ def test_cta_models_order_frozen():
     """Bitmask encoding depends on this exact order; reordering breaks
     all existing share links. Appending new entries at the end (like
     `gomp`, `hybppl`) is safe — old links' bits remain aligned."""
-    assert _CHECKLIST_OPTIONS["cta-models"] == ["pl", "qr", "bm_floor", "exp", "gomp", "hybppl"]
+    assert _CHECKLIST_OPTIONS["cta-models"] == ["pl", "qr", "bm_floor", "exp", "gomp", "hybppl", "hybppl_0_1u"]
     assert _CHECKLIST_OPTIONS["cta-active"] == ["yes"]
 
 

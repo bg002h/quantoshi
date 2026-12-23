@@ -408,10 +408,17 @@ def hybppl_eval(params: dict, t) -> np.ndarray:
     return _hyb_log10_years(ty, *(params[k] for k in _HYB_KEYS))
 
 
-def fit_hybppl(fi: FitInput) -> Optional[FitResult]:
+# log_osc=False drops the damped log-periodic term (production cfg_0_1u):
+# only these _HYB_KEYS indices are free; the rest are pinned at 0 so
+# hybppl_eval needs no second code path (C1 = 0 zeroes the term).
+_HYB_FREE_0_1U = (0, 1, 6, 7, 8)   # A, B, C2, W_cal, PHI2
+
+
+def fit_hybppl(fi: FitInput, log_osc: bool = True) -> Optional[FitResult]:
     """HybPPL — damped log-periodic + undamped fixed-period oscillator on a
     power law, fitted by vectorised differential evolution + least-squares
-    polish.
+    polish. log_osc=False fits the 0·1u variant (power law + undamped
+    fixed-period oscillator only).
 
     Fitting runs in year-equivalent units (t / fi.units_per_year) so the
     fixed-period oscillator's frequency bounds mean the same thing on the
@@ -442,27 +449,39 @@ def fit_hybppl(fi: FitInput) -> Optional[FitResult]:
     stride = max(1, n // _HYB_DE_POINTS)
     ty_s, lp_s, w_s = ty[::stride], log_p[::stride], weights[::stride]
 
+    free = tuple(range(len(_HYB_KEYS))) if log_osc else _HYB_FREE_0_1U
+    bounds = [_HYB_BOUNDS[i] for i in free]
+
+    def _full(p_free):
+        """Free-parameter vector (or (k, S) population) → all 9, pinned = 0."""
+        p_free = np.asarray(p_free, float)
+        out = np.zeros((len(_HYB_KEYS),) + p_free.shape[1:])
+        out[list(free)] = p_free
+        return out
+
     def _objective(pop):
-        # vectorized=True: pop is (9, S); return (S,) costs.
-        pred = _hyb_log10_years(ty_s[None, :], *(p[:, None] for p in pop))
+        # vectorized=True: pop is (k, S); return (S,) costs.
+        pred = _hyb_log10_years(ty_s[None, :],
+                                *(p[:, None] for p in _full(pop)))
         return np.sum(w_s * (lp_s - pred) ** 2, axis=1)
 
     def _resid(p):
-        return sqrt_w * (log_p - _hyb_log10_years(ty, *p))
+        return sqrt_w * (log_p - _hyb_log10_years(ty, *_full(p)))
 
     try:
         res = sopt.differential_evolution(
-            _objective, _HYB_BOUNDS, maxiter=1000, seed=42, tol=1e-6,
+            _objective, bounds, maxiter=1000, seed=42, tol=1e-6,
             polish=False, popsize=15, vectorized=True, updating="deferred",
         )
-        popt = res.x
-        lo, hi = zip(*_HYB_BOUNDS)
-        ls = sopt.least_squares(_resid, popt, bounds=(lo, hi))
-        if ls.success and ls.cost * 2 <= float(np.sum(_resid(popt) ** 2)):
-            popt = ls.x
+        pfree = res.x
+        lo, hi = zip(*bounds)
+        ls = sopt.least_squares(_resid, pfree, bounds=(lo, hi))
+        if ls.success and ls.cost * 2 <= float(np.sum(_resid(pfree) ** 2)):
+            pfree = ls.x
     except Exception as e:
         _LOG.warning("fit_hybppl failed: %s", e)
         return None
+    popt = _full(pfree)
 
     params = {k: float(v) for k, v in zip(_HYB_KEYS, popt)}
     params["units_per_year"] = upy
@@ -484,7 +503,7 @@ def fit_hybppl(fi: FitInput) -> Optional[FitResult]:
         "weighting degraded (n<30)" if degraded else None,
     ]
     return FitResult(
-        name="HybPPL", params=params,
+        name="HybPPL" if log_osc else "HybPPL 0\u00b71u", params=params,
         t_plot=t_plot, y_plot=y_plot,
         n_samples=n, r2=r2,
         elapsed_ms=(time.perf_counter() - t0_wall) * 1000,

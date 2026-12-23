@@ -64,7 +64,7 @@ def _eval_fit_on_range(r, t_min: float, t_max: float):
             return r.t_plot, r.y_plot
         y_plot = K * np.exp(-np.exp(-r_ * (t_plot - t0)))
         return t_plot, y_plot
-    elif r.name == "HybPPL":
+    elif r.name.startswith("HybPPL"):
         # Like the log-log models: never extrapolate backward past the fit's
         # t_min (the damped term diverges toward t0). Forward is unbounded.
         lo = max(t_min, fit_t_min)
@@ -343,7 +343,10 @@ def _build_figure(results: dict, scale: str, t0_label: str,
         "Exp":      MODEL_TRACE_COLORS.get("exp", FALLBACK_MODEL_GRAY),
         "Gomp":     MODEL_TRACE_COLORS.get("gomp", FALLBACK_MODEL_GRAY),
         "HybPPL":   MODEL_TRACE_COLORS.get("hybppl", FALLBACK_MODEL_GRAY),
+        # Same hue as HybPPL; told apart by dash pattern (see _DASHES).
+        "HybPPL 0\u00b71u": MODEL_TRACE_COLORS.get("hybppl", FALLBACK_MODEL_GRAY),
     }
+    _DASHES = {"HybPPL 0\u00b71u": "dash"}
 
     # Pre-compute per-t_plot date strings for calendar mode so each fit
     # trace's hover tooltip shows the date corresponding to that x position.
@@ -395,7 +398,8 @@ def _build_figure(results: dict, scale: str, t0_label: str,
                           and np.isfinite(slope) else "")
             fig.add_trace(go.Scatter(
                 x=t_plot_ext, y=10 ** y_plot_ext, mode="lines",
-                line=dict(color=color, width=TRACE_WIDTH),
+                line=dict(color=color, width=TRACE_WIDTH,
+                          dash=_DASHES.get(r.name)),
                 name=f"{r.name} (n={label_n}{slope_str}{r2_str}){name_suffix}",
                 customdata=trace_customdata,
                 hovertemplate=_hover_line,
@@ -597,6 +601,8 @@ def custom_time_callback(active, scale, cal_preset, cal_custom,
             results["gomp"] = cf.fit_gomp(fi)
         if "hybppl" in models:
             results["hybppl"] = cf.fit_hybppl(fi)
+        if "hybppl_0_1u" in models:
+            results["hybppl_0_1u"] = cf.fit_hybppl(fi, log_osc=False)
 
         elapsed_ms = int((time.perf_counter() - t_start) * 1000)
         if elapsed_ms > 5000:
